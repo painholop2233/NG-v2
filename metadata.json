@@ -1,0 +1,6 @@
+{
+  "name": "Henry Hub Quant Forecast Terminal",
+  "description": "Natural gas price forecasting terminal combining 15-day population-weighted GEFS/ECMWF weather ensembles, daily NOAA climate normals, EIA storage and hourly power burn, CME forward curve structure, CFTC COT positioning, and walk-forward backtesting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
