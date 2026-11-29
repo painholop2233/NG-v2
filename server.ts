@@ -91,7 +91,9 @@ async function startServer() {
     }
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (Boolean(process.env.RAILWAY_ENVIRONMENT) && fs.existsSync(path.join(__dirname, 'dist', 'index.html')));
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
