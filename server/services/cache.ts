@@ -6,6 +6,8 @@ interface CacheEntry<T> {
 const store = new Map<string, CacheEntry<unknown>>();
 const inflight = new Map<string, Promise<unknown>>();
 
+const DEFAULT_FETCH_WATCHDOG_MS = 20000;
+
 export async function cachedFetch<T>(
   key: string,
   ttlMs: number,
@@ -25,18 +27,27 @@ export async function cachedFetch<T>(
     return { data, fromCache: false };
   }
 
-  const promise = fetcher()
+  let watchdogTimer: ReturnType<typeof setTimeout> | undefined;
+  const watchdog = new Promise<never>((_, reject) => {
+    watchdogTimer = setTimeout(() => {
+      reject(new Error(`Upstream fetch watchdog timeout for "${key}"`));
+    }, DEFAULT_FETCH_WATCHDOG_MS);
+  });
+
+  const promise = Promise.race([fetcher(), watchdog])
     .then((result) => {
       store.set(key, { value: result, expiresAt: Date.now() + ttlMs });
-      inflight.delete(key);
       return result;
     })
     .catch((err) => {
-      inflight.delete(key);
       if (existing) {
         return existing.value;
       }
       throw err;
+    })
+    .finally(() => {
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      inflight.delete(key);
     });
 
   inflight.set(key, promise);

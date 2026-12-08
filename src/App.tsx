@@ -32,6 +32,7 @@ export default function App() {
   const [scenario, setScenario] = useState<ScenarioOverrides>(DEFAULT_SCENARIO);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [autoRefreshing, setAutoRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState<boolean>(true);
   const [secondsUntilRefresh, setSecondsUntilRefresh] = useState<number>(AUTO_REFRESH_SECONDS);
@@ -39,9 +40,17 @@ export default function App() {
   const reqIdRef = useRef(0);
   const scenarioRef = useRef<ScenarioOverrides>(DEFAULT_SCENARIO);
   const hasDataRef = useRef(false);
+  const nextRefreshAtRef = useRef<number>(Date.now() + AUTO_REFRESH_SECONDS * 1000);
+  const inFlightQuoteRef = useRef<boolean>(false);
 
   const loadTerminal = useCallback(
     async (refreshMode: false | 'quotes' | 'all' = false, nextScenario = scenarioRef.current) => {
+      if (refreshMode === 'quotes' && inFlightQuoteRef.current) return;
+      if (refreshMode === 'quotes') {
+        inFlightQuoteRef.current = true;
+        setAutoRefreshing(true);
+      }
+
       const id = ++reqIdRef.current;
       if (refreshMode === 'all') setRefreshing(true);
       else if (refreshMode === false && !hasDataRef.current) setLoading(true);
@@ -57,19 +66,24 @@ export default function App() {
         if (refreshMode === 'all') qs.set('refresh', '1');
         else if (refreshMode === 'quotes') qs.set('refresh', 'quotes');
 
-        const res = await fetch(`/api/terminal?${qs.toString()}`);
+        const res = await fetch(`/api/terminal?${qs.toString()}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(`Сервер вернул код HTTP ${res.status}`);
         const json = (await res.json()) as FullQuantTerminalPayload;
         if (id === reqIdRef.current) {
           hasDataRef.current = true;
           setData(json);
-          setSecondsUntilRefresh(AUTO_REFRESH_SECONDS);
         }
+        nextRefreshAtRef.current = Date.now() + AUTO_REFRESH_SECONDS * 1000;
+        setSecondsUntilRefresh(AUTO_REFRESH_SECONDS);
       } catch (err) {
         if (id === reqIdRef.current) {
           setError(err instanceof Error ? err.message : 'Не удалось загрузить потоки данных терминала.');
         }
       } finally {
+        if (refreshMode === 'quotes') {
+          inFlightQuoteRef.current = false;
+          setAutoRefreshing(false);
+        }
         if (id === reqIdRef.current) {
           setLoading(false);
           setRefreshing(false);
@@ -87,6 +101,7 @@ export default function App() {
       const res = await fetch('/api/scenario', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
         body: JSON.stringify(next),
       });
       if (!res.ok) return;
@@ -104,21 +119,36 @@ export default function App() {
     loadTerminal(false, DEFAULT_SCENARIO);
   }, [loadTerminal]);
 
-  // Автоматическое обновление котировок и расчётов каждые 60 секунд
+  // Автоматическое обновление котировок и расчётов каждые 60 секунд по реальному времени
   useEffect(() => {
     if (!autoRefreshEnabled) return;
 
-    const countdownId = window.setInterval(() => {
-      setSecondsUntilRefresh((prev) => {
-        if (prev <= 1) {
-          void loadTerminal('quotes', scenarioRef.current);
-          return AUTO_REFRESH_SECONDS;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    nextRefreshAtRef.current = Date.now() + AUTO_REFRESH_SECONDS * 1000;
+    setSecondsUntilRefresh(AUTO_REFRESH_SECONDS);
 
-    return () => window.clearInterval(countdownId);
+    const checkSchedule = () => {
+      const remainingMs = nextRefreshAtRef.current - Date.now();
+      if (remainingMs <= 0) {
+        nextRefreshAtRef.current = Date.now() + AUTO_REFRESH_SECONDS * 1000;
+        setSecondsUntilRefresh(AUTO_REFRESH_SECONDS);
+        void loadTerminal('quotes', scenarioRef.current);
+      } else {
+        setSecondsUntilRefresh(Math.max(1, Math.ceil(remainingMs / 1000)));
+      }
+    };
+
+    const intervalId = window.setInterval(checkSchedule, 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkSchedule();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [autoRefreshEnabled, loadTerminal]);
 
   const activeForecast: HorizonForecast | null = data ? data.forecasts[horizon] : null;
@@ -240,8 +270,12 @@ export default function App() {
               >
                 {autoRefreshEnabled ? (
                   <>
-                    <Pause className="w-3 h-3 text-sky-400" />
-                    <span>Авто: {secondsUntilRefresh}с</span>
+                    {autoRefreshing ? (
+                      <RefreshCw className="w-3 h-3 text-sky-400 animate-spin" />
+                    ) : (
+                      <Pause className="w-3 h-3 text-sky-400" />
+                    )}
+                    <span>{autoRefreshing ? 'Авто: обновление...' : `Авто (1 мин): ${secondsUntilRefresh}с`}</span>
                   </>
                 ) : (
                   <>

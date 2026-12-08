@@ -80,6 +80,16 @@ const CA_BUNDLE = loadTInvestCaBundle();
 function callTInvestRpc<T>(endpointPath: string, token: string, body: Record<string, unknown>): Promise<T> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
+    let settled = false;
+
+    const finish = (err: Error | null, result?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardTimer);
+      if (err) reject(err);
+      else resolve(result as T);
+    };
+
     const req = https.request(
       {
         hostname: TINVEST_HOST,
@@ -103,21 +113,28 @@ function callTInvestRpc<T>(endpointPath: string, token: string, body: Record<str
         res.on('end', () => {
           if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
             try {
-              resolve(JSON.parse(raw) as T);
+              finish(null, JSON.parse(raw) as T);
             } catch {
-              reject(new Error('Invalid JSON from T-Investments API'));
+              finish(new Error('Invalid JSON from T-Investments API'));
             }
           } else {
-            reject(new Error(`T-Investments HTTP ${res.statusCode ?? 500}`));
+            finish(new Error(`T-Investments HTTP ${res.statusCode ?? 500}`));
           }
         });
+        res.on('error', (err) => finish(err));
       },
     );
 
+    const hardTimer = setTimeout(() => {
+      req.destroy(new Error('T-Investments API hard timeout (9s)'));
+      finish(new Error('T-Investments API hard timeout (9s)'));
+    }, 9000);
+
     req.on('timeout', () => {
       req.destroy(new Error('T-Investments API request timed out'));
+      finish(new Error('T-Investments API request timed out'));
     });
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => finish(err));
     req.write(payload);
     req.end();
   });

@@ -64,6 +64,7 @@ async function startServer() {
 
   app.get('/api/terminal', async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const refreshMode: 'none' | 'quotes' | 'all' =
         req.query.refresh === '1' || req.query.refresh === 'true'
           ? 'all'
@@ -81,6 +82,7 @@ async function startServer() {
 
   app.post('/api/scenario', async (req, res) => {
     try {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       const body = typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
       const scenario = parseScenario(body);
       const payload = await computePayload(scenario, 'none');
