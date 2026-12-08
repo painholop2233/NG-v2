@@ -56,6 +56,9 @@ export default function App() {
       else if (refreshMode === false && !hasDataRef.current) setLoading(true);
       setError(null);
 
+      const controller = new AbortController();
+      const abortTimer = window.setTimeout(() => controller.abort(), 25000);
+
       try {
         const qs = new URLSearchParams({
           tempShiftF: String(nextScenario.tempShiftF),
@@ -66,7 +69,10 @@ export default function App() {
         if (refreshMode === 'all') qs.set('refresh', '1');
         else if (refreshMode === 'quotes') qs.set('refresh', 'quotes');
 
-        const res = await fetch(`/api/terminal?${qs.toString()}`, { cache: 'no-store' });
+        const res = await fetch(`/api/terminal?${qs.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error(`Сервер вернул код HTTP ${res.status}`);
         const json = (await res.json()) as FullQuantTerminalPayload;
         if (id === reqIdRef.current) {
@@ -77,9 +83,16 @@ export default function App() {
         setSecondsUntilRefresh(AUTO_REFRESH_SECONDS);
       } catch (err) {
         if (id === reqIdRef.current) {
-          setError(err instanceof Error ? err.message : 'Не удалось загрузить потоки данных терминала.');
+          const msg =
+            err instanceof DOMException && err.name === 'AbortError'
+              ? 'Тайм-аут запроса к серверу (25с) — повтор через минуту.'
+              : err instanceof Error
+                ? err.message
+                : 'Не удалось загрузить потоки данных терминала.';
+          setError(msg);
         }
       } finally {
+        window.clearTimeout(abortTimer);
         if (refreshMode === 'quotes') {
           inFlightQuoteRef.current = false;
           setAutoRefreshing(false);
