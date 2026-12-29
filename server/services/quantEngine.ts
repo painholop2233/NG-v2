@@ -305,49 +305,92 @@ function buildHorizonForecast(
     clamp(factors.reduce((sum, f) => sum + f.weightedContribution, 0), -100, 100).toFixed(1),
   );
 
-  const signal: HorizonForecast['signal'] =
-    compositeScore >= 12 ? 'BULLISH' : compositeScore <= -12 ? 'BEARISH' : 'NEUTRAL';
+  const marketOpen = market.usMarketOpen ?? true;
+  const rawSignal: HorizonForecast['signal'] =
+    compositeScore >= 16 ? 'BULLISH' : compositeScore <= -16 ? 'BEARISH' : 'NEUTRAL';
+
+  const rawProb = calibratedProbabilityFromScore(compositeScore, backtest);
+  const calibratedBullishProb = marketOpen
+    ? rawProb
+    : Number((50 + (rawProb - 50) * 0.2).toFixed(1));
+
+  const signal: HorizonForecast['signal'] = marketOpen ? rawSignal : 'NEUTRAL';
   const signalLabel =
     signal === 'BULLISH'
       ? 'Бычий сигнал'
       : signal === 'BEARISH'
         ? 'Медвежий сигнал'
-        : 'Нейтрально / Коридор';
+        : !marketOpen
+          ? 'Нейтрально (CME закрыт)'
+          : 'Нейтрально / Коридор';
 
-  const calibratedBullishProb = calibratedProbabilityFromScore(compositeScore, backtest);
-  const expectedReturnPercent = Number(((compositeScore / 100) * horizonPriceScale).toFixed(2));
   const price = market.lastPrice;
-  const targetPrice = Number((price * (1 + expectedReturnPercent / 100)).toFixed(3));
   const atr = Math.max(0.015, market.atr14);
-  const bandHalf = Number((atr * atrMultiplierTp * 0.85).toFixed(3));
-  const bandLow = Number((targetPrice - bandHalf).toFixed(3));
-  const bandHigh = Number((targetPrice + bandHalf).toFixed(3));
-
-  const action: HorizonForecast['tradePlan']['action'] =
-    signal === 'BULLISH' ? 'BUY' : signal === 'BEARISH' ? 'SELL' : 'WAIT';
-  const actionLabel =
-    action === 'BUY' ? 'Покупка (Long)' : action === 'SELL' ? 'Продажа (Short)' : 'Вне рынка / От границ';
-
   const slDist = Number((atr * atrMultiplierSl).toFixed(3));
   const tp1Dist = Number((atr * atrMultiplierTp).toFixed(3));
   const tp2Dist = Number((atr * atrMultiplierTp * 1.65).toFixed(3));
 
-  const stopLoss =
-    action === 'SELL' ? Number((price + slDist).toFixed(3)) : Number((price - slDist).toFixed(3));
-  const takeProfit1 =
-    action === 'SELL' ? Number((price - tp1Dist).toFixed(3)) : Number((price + tp1Dist).toFixed(3));
-  const takeProfit2 =
-    action === 'SELL' ? Number((price - tp2Dist).toFixed(3)) : Number((price + tp2Dist).toFixed(3));
+  const rawExpectedPct = (compositeScore / 100) * horizonPriceScale;
+  const rawTargetDist = Math.abs(price * (rawExpectedPct / 100));
+
+  let action: HorizonForecast['tradePlan']['action'] =
+    signal === 'BULLISH' ? 'BUY' : signal === 'BEARISH' ? 'SELL' : 'WAIT';
+  let isTradeable = action !== 'WAIT' && marketOpen;
+  let noTradeReason: string | null = !marketOpen
+    ? `Биржа CME (NG=F) закрыта / котировки не обновляются (${market.lastBarAgeMinutes} мин.)`
+    : action === 'WAIT'
+      ? `Слабый сигнал (индекс ${compositeScore > 0 ? '+' : ''}${compositeScore} в зоне ±16)`
+      : null;
+
+  const isBearishSide = action === 'SELL' || (action === 'WAIT' && calibratedBullishProb < 50);
+
+  // Ensure directional targets maintain >= 1.25:1 R:R vs Stop Loss (capped at TP1)
+  const targetDist =
+    action !== 'WAIT'
+      ? Math.min(Math.max(tp1Dist, slDist * 1.25), Math.max(rawTargetDist, slDist * 1.25))
+      : rawTargetDist;
+
+  const signedTargetDist = isBearishSide ? -targetDist : targetDist;
+  const targetPrice = Number((price + signedTargetDist).toFixed(3));
+  const expectedReturnPercent = Number(((signedTargetDist / Math.max(0.1, price)) * 100).toFixed(2));
+
+  if (isTradeable && targetDist < 0.008) {
+    isTradeable = false;
+    action = 'WAIT';
+    noTradeReason = 'Слишком малый ход до цели (< 8 пт): съедается спредом и комиссией';
+  }
+
+  const actionLabel =
+    action === 'BUY'
+      ? 'Покупка (Long)'
+      : action === 'SELL'
+        ? 'Продажа (Short)'
+        : !marketOpen
+          ? 'Вне рынка (CME закрыт)'
+          : 'Вне рынка / От границ';
+
+  const bandHalf = Number((atr * atrMultiplierTp * 0.85).toFixed(3));
+  const bandLow = Number((targetPrice - bandHalf).toFixed(3));
+  const bandHigh = Number((targetPrice + bandHalf).toFixed(3));
+
+  const stopLoss = isBearishSide
+    ? Number((price + slDist).toFixed(3))
+    : Number((price - slDist).toFixed(3));
+  const takeProfit1 = isBearishSide
+    ? Number((price - tp1Dist).toFixed(3))
+    : Number((price + tp1Dist).toFixed(3));
+  const takeProfit2 = isBearishSide
+    ? Number((price - tp2Dist).toFixed(3))
+    : Number((price + tp2Dist).toFixed(3));
 
   const entryHalf = Number((atr * (horizonId === 'scalp' ? 0.25 : 0.4)).toFixed(3));
   const topDriver = [...factors].sort(
     (a, b) => Math.abs(b.weightedContribution) - Math.abs(a.weightedContribution),
   )[0];
 
-  const rationale =
-    action === 'WAIT'
-      ? `Индекс (${compositeScore > 0 ? '+' : ''}${compositeScore}) в нейтральной зоне (±12). Ожидайте пробоя VWAP ($${market.vwap.toFixed(3)}) или свежего импульса потока.`
-      : `Ключевой драйвер: ${topDriver.name} (${topDriver.rawScore > 0 ? '+' : ''}${topDriver.rawScore}). Стоп ${atrMultiplierSl}× ATR(14) ($${slDist.toFixed(3)}), цель ${atrMultiplierTp}× ATR ($${tp1Dist.toFixed(3)}), R:R ${(tp1Dist / slDist).toFixed(2)}:1.`;
+  const rationale = !isTradeable
+    ? `${noTradeReason}. Ориентир VWAP: $${market.vwap.toFixed(3)}.`
+    : `Ключевой драйвер: ${topDriver.name} (${topDriver.rawScore > 0 ? '+' : ''}${topDriver.rawScore}). Стоп ${atrMultiplierSl}× ATR(14) ($${slDist.toFixed(3)}), TP1 ${atrMultiplierTp}× ATR ($${tp1Dist.toFixed(3)}), цель ≥ 1.25:1, TP1 R:R ${(tp1Dist / slDist).toFixed(2)}:1.`;
 
   return {
     horizonId,
@@ -364,6 +407,8 @@ function buildHorizonForecast(
     tradePlan: {
       action,
       actionLabel,
+      isTradeable,
+      noTradeReason,
       entryPrice: price,
       entryLow: Number((price - entryHalf).toFixed(3)),
       entryHigh: Number((price + entryHalf).toFixed(3)),
@@ -409,16 +454,22 @@ export function buildQuantTerminalPayload(
 
   const vwapDistPct = ((market.lastPrice - market.vwap) / Math.max(0.1, market.vwap)) * 100;
   const emaDistPct = ((market.ema9 - market.ema21) / Math.max(0.1, market.ema21)) * 100;
-  const rsiSignal = (50 - market.rsi14) * 0.9;
+  // Only dampen genuine RSI extremes (>74 / <26) instead of fighting mid-range trend (RSI 30..70)
+  const rsiExhaustion =
+    market.rsi14 > 74 ? -(market.rsi14 - 74) * 1.5 : market.rsi14 < 26 ? (26 - market.rsi14) * 1.5 : 0;
+  const overextDampener = Math.abs(vwapDistPct) > 2.0 ? 0.72 : 1.0;
+
   const techMomentumScore = Number(
-    clamp(vwapDistPct * 28 + emaDistPct * 35 + rsiSignal * 0.5, -100, 100).toFixed(1),
+    clamp((vwapDistPct * 28 + emaDistPct * 35 + rsiExhaustion) * overextDampener, -100, 100).toFixed(1),
   );
 
   const scalpPullbackScore = Number(
     clamp(
-      market.ema9SlopePercent * 95 +
+      (market.ema9SlopePercent * 95 +
         (market.lastPrice >= market.vwap ? 18 : -18) +
-        clamp((50 - market.rsi14) * 1.1, -35, 35),
+        (market.ema9 >= market.ema21 ? 12 : -12) +
+        rsiExhaustion) *
+        overextDampener,
       -100,
       100,
     ).toFixed(1),
@@ -562,13 +613,24 @@ export function buildQuantTerminalPayload(
     ),
   ];
 
+  const dailyBars = market.candles1d;
+  const dailyRet5Pct =
+    dailyBars.length >= 6 && dailyBars[dailyBars.length - 6].close > 0
+      ? ((market.lastPrice - dailyBars[dailyBars.length - 6].close) / dailyBars[dailyBars.length - 6].close) * 100
+      : 0;
+  const lastDaily = dailyBars[dailyBars.length - 1];
+  const dailyEmaScore = lastDaily ? (lastDaily.close >= lastDaily.ema21 ? 25 : -25) : 0;
+  const swingPriceTrendScore = Number(
+    clamp(dailyRet5Pct * 9 + dailyEmaScore + techMomentumScore * 0.35, -100, 100).toFixed(1),
+  );
+
   // 2. СВИНГ (24–48 ЧАСОВ)
   const swingFactors: ForecastFactor[] = [
     makeFactor(
       'gwdd_ens_6_15',
       'Ансамбль GWDD на дни 6–15 (GEFS + ECMWF)',
       'Погода',
-      30,
+      25,
       gwdd6to15Score,
       adjTdd6to15 >= 10 ? 'Сдвиг в сторону холода' : adjTdd6to15 <= -10 ? 'Сдвиг в сторону тепла' : 'Около нормы',
       `Аномалия TDD 6–15 дн.: ${adjTdd6to15 > 0 ? '+' : ''}${adjTdd6to15.toFixed(1)} · Разброс ансамбля ±${weather.horizonSummary.avgEnsembleSpreadF}°F`,
@@ -586,7 +648,7 @@ export function buildQuantTerminalPayload(
       'curve_structure',
       'Форвардная кривая CME и спред Mar–Apr',
       'Кривая фьючерсов',
-      20,
+      15,
       curveScore,
       termStructure.regime,
       `Ближний спред $${adjPromptSpread.toFixed(3)} · Наклон M1–M6 $${termStructure.curveSlope1to6.toFixed(3)}`,
@@ -595,7 +657,7 @@ export function buildQuantTerminalPayload(
       'eia_storage',
       'Запасы в ПХГ EIA и расчётный сюрприз недели',
       'Фундаментал',
-      20,
+      15,
       storageSurplusScore,
       fundamentals.storage.cushionRegime,
       `Отклонение от 5Y: ${adjStorageSurplus > 0 ? '+' : ''}${adjStorageSurplus} Bcf · Прогноз отчёта: ${fundamentals.storage.weatherImpliedNextChangeBcf} Bcf`,
@@ -608,6 +670,15 @@ export function buildQuantTerminalPayload(
       cotScore,
       fundamentals.cot.squeezeRisk,
       `Чистая позиция MM: ${fundamentals.cot.managedMoneyNet.toLocaleString()} (${cotPctOi}% OI · ${fundamentals.cot.net52WeekPercentile}-й перц.)`,
+    ),
+    makeFactor(
+      'swing_price_trend',
+      'Ценовой тренд D1 и фильтр импульса',
+      'Микроструктура',
+      15,
+      swingPriceTrendScore,
+      swingPriceTrendScore >= 15 ? 'Подтверждение роста' : swingPriceTrendScore <= -15 ? 'Давление вниз' : 'Нейтральный тренд',
+      `5-дн. ход: ${dailyRet5Pct > 0 ? '+' : ''}${dailyRet5Pct.toFixed(2)}% · Техн. импульс ${techMomentumScore > 0 ? '+' : ''}${techMomentumScore}`,
     ),
   ];
 

@@ -141,19 +141,22 @@ export function TInvestForecastSection({
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-400">
                     <th className="py-2.5 text-left">Горизонт</th>
-                    <th className="py-2.5 text-left">Сигнал</th>
+                    <th className="py-2.5 text-left">Сигнал / Действие</th>
                     <th className="py-2.5 text-right">Вероятность роста</th>
                     <th className="py-2.5 text-right">Ожид. доходность</th>
                     <th className="py-2.5 text-right">Цель ({active.ticker})</th>
                     <th className="py-2.5 text-right">Диапазон</th>
                     <th className="py-2.5 text-right">Stop Loss</th>
                     <th className="py-2.5 text-right">TP1 / TP2</th>
-                    <th className="py-2.5 text-right">R:R</th>
+                    <th className="py-2.5 text-right">R:R (TP1)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70 font-mono tabular-nums">
                   {tinvest.extrapolatedHorizons.map((h) => (
-                    <tr key={h.horizonId} className="hover:bg-slate-800/30">
+                    <tr
+                      key={h.horizonId}
+                      className={`hover:bg-slate-800/30 ${!h.isTradeable ? 'opacity-70' : ''}`}
+                    >
                       <td className="py-2.5 font-sans font-medium text-slate-200">{h.label}</td>
                       <td
                         className={`py-2.5 font-sans font-medium ${
@@ -164,7 +167,8 @@ export function TInvestForecastSection({
                               : 'text-amber-300'
                         }`}
                       >
-                        {h.signalLabel}
+                        <div>{h.signalLabel}</div>
+                        <div className="text-[11px] font-normal text-slate-400">{h.actionLabel}</div>
                       </td>
                       <td className="py-2.5 text-right text-sky-300">{h.calibratedBullishProb}%</td>
                       <td className={`py-2.5 text-right ${h.expectedReturnPercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>

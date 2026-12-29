@@ -414,11 +414,17 @@ export default function App() {
 
                     <div>
                       <div className="text-xs text-slate-400">Сетап по ATR(14)</div>
-                      <div className="text-base font-semibold text-slate-100 mt-1">
+                      <div
+                        className={`text-base font-semibold mt-1 ${
+                          activeForecast.tradePlan.isTradeable ? 'text-slate-100' : 'text-amber-300'
+                        }`}
+                      >
                         {activeForecast.tradePlan.actionLabel}
                       </div>
                       <div className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
-                        Вход ${activeForecast.tradePlan.entryLow.toFixed(3)}–${activeForecast.tradePlan.entryHigh.toFixed(3)}
+                        {activeForecast.tradePlan.isTradeable
+                          ? `Вход $${activeForecast.tradePlan.entryLow.toFixed(3)}–$${activeForecast.tradePlan.entryHigh.toFixed(3)}`
+                          : activeForecast.tradePlan.noTradeReason ?? 'Вне рынка'}
                       </div>
                     </div>
 
@@ -432,6 +438,12 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  {!data.market.usMarketOpen && (
+                    <div className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                      Внимание: свечи CME (NG=F) не обновлялись {data.market.lastBarAgeMinutes} мин. (выходной или праздник в США). Торговые сигналы переведены в режим ожидания («Вне рынка»).
+                    </div>
+                  )}
 
                   {/* Декомпозиция факторов и Сценарный стресс-тест */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-5">

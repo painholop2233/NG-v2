@@ -336,6 +336,12 @@ export async function getMarketData(forceRefresh = false): Promise<{
       const gasToOilRatio =
         wtiCrudeUsdBbl && lastPrice > 0 ? Number((wtiCrudeUsdBbl / lastPrice).toFixed(1)) : null;
 
+      const last15mBar = candles15m[candles15m.length - 1];
+      const lastBarAgeMinutes = last15mBar
+        ? Math.max(0, Math.round((Date.now() - last15mBar.time * 1000) / 60000))
+        : 9999;
+      const usMarketOpen = candles15m.length >= 10 && lastBarAgeMinutes <= 120;
+
       const market: MarketTechnicals = {
         symbol: 'NG=F',
         lastPrice: Number(lastPrice.toFixed(3)),
@@ -358,6 +364,8 @@ export async function getMarketData(forceRefresh = false): Promise<{
         candles1h,
         candles1d,
         updatedAt: new Date().toISOString(),
+        usMarketOpen,
+        lastBarAgeMinutes,
         sourceStatus: candles1d.length > 0 ? 'live' : 'fallback',
       };
 

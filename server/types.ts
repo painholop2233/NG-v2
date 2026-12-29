@@ -60,6 +60,8 @@ export interface MarketTechnicals {
   candles1h: CandleBar[];
   candles1d: CandleBar[];
   updatedAt: string;
+  usMarketOpen: boolean;
+  lastBarAgeMinutes: number;
   sourceStatus: 'live' | 'cached' | 'fallback';
 }
 
@@ -220,6 +222,8 @@ export interface HorizonForecast {
   tradePlan: {
     action: 'BUY' | 'WAIT' | 'SELL';
     actionLabel: string;
+    isTradeable: boolean;
+    noTradeReason: string | null;
     entryPrice: number;
     entryLow: number;
     entryHigh: number;
@@ -303,7 +307,10 @@ export interface TInvestExtrapolatedHorizon {
   targetPrice: number;
   bandLow: number;
   bandHigh: number;
+  action: 'BUY' | 'WAIT' | 'SELL';
   actionLabel: string;
+  isTradeable: boolean;
+  noTradeReason: string | null;
   entryPrice: number;
   stopLoss: number;
   takeProfit1: number;

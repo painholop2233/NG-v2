@@ -221,19 +221,30 @@ export function extrapolateForecastsToTInvest(
   ];
 
   const extrapolatedHorizons: TInvestExtrapolatedHorizon[] = horizonList.map((h) => {
-    const targetPrice = roundToTick(active.price! * (1 + h.expectedReturnPercent / 100), tick);
-    const halfBand = Math.max(tick * 2, ((h.bandHigh - h.bandLow) / 2) * scale);
-    const bandLow = roundToTick(targetPrice - halfBand, tick);
-    const bandHigh = roundToTick(targetPrice + halfBand, tick);
-
+    const entry = roundToTick(active.price!, tick);
     const slDist = Math.max(tick * 2, Math.abs(h.tradePlan.entryPrice - h.tradePlan.stopLoss) * scale);
     const tp1Dist = Math.max(tick * 3, Math.abs(h.tradePlan.takeProfit1 - h.tradePlan.entryPrice) * scale);
     const tp2Dist = Math.max(tick * 5, Math.abs(h.tradePlan.takeProfit2 - h.tradePlan.entryPrice) * scale);
 
-    const isSell = h.tradePlan.action === 'SELL';
-    const stopLoss = roundToTick(isSell ? active.price! + slDist : active.price! - slDist, tick);
-    const takeProfit1 = roundToTick(isSell ? active.price! - tp1Dist : active.price! + tp1Dist, tick);
-    const takeProfit2 = roundToTick(isSell ? active.price! - tp2Dist : active.price! + tp2Dist, tick);
+    const isBearishSide =
+      h.tradePlan.action === 'SELL' ||
+      (h.tradePlan.action === 'WAIT' && h.calibratedBullishProb < 50);
+
+    const rawTargetDist = Math.abs(entry * (h.expectedReturnPercent / 100));
+    const targetDist =
+      h.tradePlan.action !== 'WAIT'
+        ? Math.min(Math.max(tp1Dist, slDist * 1.25), Math.max(rawTargetDist, slDist * 1.25, tick * 8))
+        : rawTargetDist;
+
+    const targetPrice = roundToTick(isBearishSide ? entry - targetDist : entry + targetDist, tick);
+    const expectedReturnPercent = Number((((targetPrice - entry) / Math.max(0.1, entry)) * 100).toFixed(2));
+    const halfBand = Math.max(tick * 2, ((h.bandHigh - h.bandLow) / 2) * scale);
+    const bandLow = roundToTick(targetPrice - halfBand, tick);
+    const bandHigh = roundToTick(targetPrice + halfBand, tick);
+
+    const stopLoss = roundToTick(isBearishSide ? entry + slDist : entry - slDist, tick);
+    const takeProfit1 = roundToTick(isBearishSide ? entry - tp1Dist : entry + tp1Dist, tick);
+    const takeProfit2 = roundToTick(isBearishSide ? entry - tp2Dist : entry + tp2Dist, tick);
 
     return {
       horizonId: h.horizonId,
@@ -242,12 +253,15 @@ export function extrapolateForecastsToTInvest(
       signalLabel: h.signalLabel,
       compositeScore: h.compositeScore,
       calibratedBullishProb: h.calibratedBullishProb,
-      expectedReturnPercent: h.expectedReturnPercent,
+      expectedReturnPercent,
       targetPrice,
       bandLow,
       bandHigh,
+      action: h.tradePlan.action,
       actionLabel: h.tradePlan.actionLabel,
-      entryPrice: roundToTick(active.price!, tick),
+      isTradeable: h.tradePlan.isTradeable,
+      noTradeReason: h.tradePlan.noTradeReason,
+      entryPrice: entry,
       stopLoss,
       takeProfit1,
       takeProfit2,
